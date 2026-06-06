@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>next-chat-socket-io</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 480px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+
+      h1 {
+        font-size: 1.25rem;
+        margin-bottom: 1rem;
+      }
+
+      #status {
+        color: #555;
+        font-size: 0.875rem;
+        margin-bottom: 1rem;
+        min-height: 1.25rem;
+      }
+
+      #status.error {
+        color: #c00;
+      }
+
+      #join-form {
+        display: flex;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+      }
+
+      #join-form input {
+        flex: 1;
+      }
+
+      #chat {
+        display: none;
+        flex-direction: column;
+        gap: 0.75rem;
+      }
+
+      #chat.active {
+        display: flex;
+      }
+
+      #messages {
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        height: 280px;
+        overflow-y: auto;
+        padding: 0.75rem;
+        list-style: none;
+        margin: 0;
+      }
+
+      #messages li {
+        margin-bottom: 0.5rem;
+        font-size: 0.9rem;
+      }
+
+      #messages li .meta {
+        color: #888;
+        font-size: 0.75rem;
+      }
+
+      #messages li.system {
+        color: #666;
+        font-style: italic;
+      }
+
+      #typing {
+        min-height: 1rem;
+        font-size: 0.8rem;
+        color: #888;
+      }
+
+      #message-form {
+        display: flex;
+        gap: 0.5rem;
+      }
+
+      #message-form input {
+        flex: 1;
+      }
+
+      input,
+      button {
+        padding: 0.5rem 0.75rem;
+        font-size: 0.9rem;
+      }
+
+      button {
+        cursor: pointer;
+      }
+
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>1:1 Chat</h1>
+    <p id="status">Подключение…</p>
+
+    <form id="join-form">
+      <input
+        id="username"
+        type="text"
+        placeholder="Имя"
+        autocomplete="username"
+        required
+      />
+      <button type="submit">Войти</button>
+    </form>
+
+    <div id="chat">
+      <ul id="messages"></ul>
+      <p id="typing"></p>
+      <form id="message-form">
+        <input
+          id="message-input"
+          type="text"
+          placeholder="Сообщение…"
+          autocomplete="off"
+          required
+        />
+        <button type="submit">Отправить</button>
+      </form>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+      const statusEl = document.getElementById("status");
+      const joinForm = document.getElementById("join-form");
+      const usernameInput = document.getElementById("username");
+      const chatEl = document.getElementById("chat");
+      const messagesEl = document.getElementById("messages");
+      const typingEl = document.getElementById("typing");
+      const messageForm = document.getElementById("message-form");
+      const messageInput = document.getElementById("message-input");
+
+      let joined = false;
+      let typingTimeout = null;
+
+      const socket = io();
+
+      function setStatus(text, isError = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("error", isError);
+      }
+
+      function addSystemMessage(text) {
+        const li = document.createElement("li");
+        li.className = "system";
+        li.textContent = text;
+        messagesEl.appendChild(li);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+      }
+
+      function addMessage(username, text, timestamp) {
+        const li = document.createElement("li");
+        const time = new Date(timestamp).toLocaleTimeString();
+        li.innerHTML = `<span class="meta">${escapeHtml(username)} · ${time}</span><br>${escapeHtml(text)}`;
+        messagesEl.appendChild(li);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+      }
+
+      function escapeHtml(str) {
+        return str
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      socket.on("connect", () => {
+        setStatus("Подключено. Введите имя и войдите.");
+      });
+
+      socket.on("disconnect", () => {
+        joined = false;
+        chatEl.classList.remove("active");
+        joinForm.style.display = "flex";
+        setStatus("Соединение разорвано", true);
+      });
+
+      socket.on("joined", ({ username, partner }) => {
+        joined = true;
+        joinForm.style.display = "none";
+        chatEl.classList.add("active");
+        messageInput.focus();
+
+        if (partner) {
+          setStatus(`Вы: ${username}. Собеседник: ${partner.username}`);
+          addSystemMessage(`${partner.username} уже в чате`);
+        } else {
+          setStatus(`Вы: ${username}. Ожидание собеседника…`);
+        }
+      });
+
+      socket.on("user_joined", ({ username }) => {
+        setStatus(`Собеседник: ${username}`);
+        addSystemMessage(`${username} присоединился`);
+      });
+
+      socket.on("user_left", ({ username }) => {
+        setStatus(`Собеседник ${username} вышел`);
+        addSystemMessage(`${username} вышел`);
+      });
+
+      socket.on("message", ({ username, text, timestamp }) => {
+        addMessage(username, text, timestamp);
+      });
+
+      socket.on("typing_start", ({ username }) => {
+        typingEl.textContent = `${username} печатает…`;
+      });
+
+      socket.on("typing_stop", () => {
+        typingEl.textContent = "";
+      });
+
+      socket.on("error", ({ code, message }) => {
+        setStatus(`${code}: ${message}`, true);
+      });
+
+      joinForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const username = usernameInput.value.trim();
+        if (!username) return;
+        socket.emit("join", { username });
+      });
+
+      messageForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const text = messageInput.value.trim();
+        if (!text || !joined) return;
+
+        socket.emit("message", { text });
+        messageInput.value = "";
+        socket.emit("typing_stop");
+      });
+
+      messageInput.addEventListener("input", () => {
+        if (!joined) return;
+
+        socket.emit("typing_start");
+        clearTimeout(typingTimeout);
+        typingTimeout = setTimeout(() => {
+          socket.emit("typing_stop");
+        }, 1000);
+      });
+    </script>
+  </body>
+</html>
